@@ -57,7 +57,7 @@ function project.tabs()
         if not current then break end
         tabs[#tabs + 1] = {
             current = current, id = tostring(current), filename = filename or "",
-            name = files.name(filename or "") or t("未保存的工程") .. " " .. (#tabs + 1),
+            name = files.name(filename or ""), number = #tabs + 1,
         }
     end
     return tabs
@@ -85,19 +85,20 @@ function project.regions(current, selected_only)
             if track then
                 if selected_only then use_matrix = true end
                 entry.render_track = api.GetTrackGUID(track)
-                local _, track_name = api.GetTrackName(track, "")
-                entry.render_label = track == api.GetMasterTrack(current) and t("主混音") or track_name
+                if track ~= api.GetMasterTrack(current) then
+                    local _, track_name = api.GetTrackName(track, "")
+                    entry.render_label = track_name
+                end
                 if api.EnumRegionRenderMatrix(current, number, 1) then
-                    entry.render_error = t("矩阵中有多个输出，请为此区间选一个。")
+                    entry.render_error = "矩阵中有多个输出，请为此区间选一个。"
                 end
             end
             entries[#entries + 1] = entry
         end
     end
     for _, entry in ipairs(entries) do
-        if not entry.render_track then
-            if use_matrix then entry.render_error = t("请在渲染矩阵中为此区间选一个输出。")
-            else entry.render_label = t("主混音") end
+        if use_matrix and not entry.render_track then
+            entry.render_error = "请在渲染矩阵中为此区间选一个输出。"
         end
     end
     return entries

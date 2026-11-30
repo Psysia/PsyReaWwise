@@ -56,6 +56,8 @@ local english = {
     ["在“更新现有音源”页切换素材或区间模式。"] = "Switch between item and region mode on the Update existing sources tab.",
     ["Wwise 音源"] = "Wwise source",
     ["语言"] = "Language",
+    ["界面语言"] = "Interface language",
+    ["请选择中文或英文界面。"] = "Choose Chinese or English for the interface.",
     ["Originals 路径"] = "Originals path",
     ["缺少原文件路径"] = "Missing original file path",
     ["选中素材"] = "Selected items",
@@ -280,6 +282,12 @@ function i18n.app_language(api)
         config:close()
     end
     return i18n.windows_language(api)
+end
+
+function i18n.webview_language(api)
+    local language = api.GetExtState("PsyReaWwise.WebView", "language")
+    if language == "en" or language == "zh" then return language end
+    return i18n.app_language(api)
 end
 
 function i18n.translator(language)

@@ -99,7 +99,7 @@ local function selection_ids(entries, origin)
     for index, entry in ipairs(entries) do
         local bound = entry.binding
         assert(entry.can_render, t("选中内容无法渲染\n") .. entry.name)
-        assert(not entry.render_error, (entry.render_error or "") .. "\n" .. entry.name)
+        assert(not entry.render_error, t(entry.render_error or "") .. "\n" .. entry.name)
         assert(bound, t("选中内容尚未绑定 Wwise 音源\n") .. entry.name)
         assert(same_origin(origin, {id = bound.project_id, path = bound.project_path}),
             t("选中内容绑定的是另一个 Wwise 工程\n") .. entry.name)
@@ -153,11 +153,12 @@ local function resolve_batch_regions(before)
     local regions = {}
     for index, previous in ipairs(before) do
         local actual = inventory.by_key[previous.key]
+        local name = previous.tab.name or t("未保存的工程") .. " " .. previous.tab.number
         assert(actual and files.key(actual.tab.filename) == files.key(previous.tab.filename)
             and actual.name == previous.name and actual.first == previous.first and actual.last == previous.last
             and actual.number == previous.number and actual.render_track == previous.render_track
             and actual.render_error == previous.render_error,
-            t("工程或区间已变化，请刷新工程列表后重新预览。\n") .. previous.tab.name .. " · " .. previous.name)
+            t("工程或区间已变化，请刷新工程列表后重新预览。\n") .. name .. " · " .. previous.name)
         regions[index] = actual
     end
     return regions
@@ -435,7 +436,7 @@ function workflow.preview_region_transfer(draft, links, sample_directory, preset
         if id ~= nil then
             local region = assert(by_region[id], invalid)
             assert(region.can_render, t("选中内容无法渲染\n") .. region.name)
-            assert(not region.render_error, (region.render_error or "") .. "\n" .. region.name)
+            assert(not region.render_error, t(region.render_error or "") .. "\n" .. region.name)
             entries[#entries + 1] = existing_entry(region, target.source, target.usage, target.usage_key)
             validated[target.source.id] = id
         end

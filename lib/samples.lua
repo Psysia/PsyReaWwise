@@ -26,7 +26,8 @@ function samples.plan(entries, directory, per_project)
         local folder = directory
         if per_project then
             local tab = entry.selection.tab
-            folder = assert(tab.samples, t("请保存工程 %s，或为跨工程替换选择统一导出目录。"):format(tab.name))
+            local name = tab.name or t("未保存的工程") .. " " .. tab.number
+            folder = assert(tab.samples, t("请保存工程 %s，或为跨工程替换选择统一导出目录。"):format(name))
         end
         local path = files.join(folder, files.name(entry.source.wav))
         local path_key = files.key(path)

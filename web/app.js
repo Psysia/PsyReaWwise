@@ -79,6 +79,16 @@ function applyProject(next) {
   state.project = next;
 }
 
+function applyLanguage(locale) {
+  state.labels = locale.labels;
+  state.language = locale.language;
+  document.documentElement.lang = locale.language === "zh" ? "zh-CN" : "en";
+  if (locale.renderPresets) {
+    state.renderPresets = locale.renderPresets;
+    state.presetError = locale.presetError;
+  }
+}
+
 async function run(method, params, progress, apply, focus = document.activeElement?.dataset?.focus) {
   if (state.busy) return;
   state.busy = true;
@@ -342,7 +352,7 @@ function previewTable(plan, kind) {
     const references = row.references.join("\n");
     const action = row.existing ? l.updateSource : l.newSound;
     const detail = kind === "update"
-      ? [textCell(row.format, "", "short-column"), textCell(String(row.references.length), references, "short-column")]
+      ? [textCell(previewFormat(row), "", "short-column"), textCell(String(row.references.length), references, "short-column")]
       : [disposition(action + (row.references.length > 1 ? l.shared : ""), row.existing ? "replace" : "add", references)];
     return node("tr", "",
       textCell(row.name), textCell(row.originals, row.originalsPath), ...detail, samples,
@@ -353,6 +363,14 @@ function previewTable(plan, kind) {
     : [["WAV"], [l.originals], ["Wwise"]];
   if (plan.syncSamples) columns.push(["Samples"]);
   return table(columns, rows);
+}
+
+function previewFormat({ rate, channels }) {
+  if (typeof rate !== "number" || typeof channels !== "number") return "";
+  const l = state.labels;
+  const sampleRate = rate === 0 ? l.projectRate : rate / 1000 + " kHz";
+  const channelLayout = channels === 1 ? l.mono : channels === 2 ? l.stereo : String(channels);
+  return sampleRate + " · " + channelLayout;
 }
 
 function updateActions() {
@@ -402,6 +420,11 @@ function editRoute(graph, target, region) {
   if (region) graph.links.set(target, region);
   else graph.links.delete(target);
   remapRegions(graph, focus);
+}
+
+function renderTrack(region) {
+  const l = state.labels;
+  return l[region.renderError] || region.renderLabel || l.mainMix;
 }
 
 function regionGraph(graph) {
@@ -458,6 +481,8 @@ function regionGraph(graph) {
     const naming = linked.length > 1 ? format(l.reuseName, linked.length)
       : nextName && nextName !== region.name ? format(l.renameTo, nextName) : "";
     const name = region.name || l.unnamedRegion;
+    const projectName = region.project || (region.projectNumber && l.unsaved + " " + region.projectNumber);
+    const track = renderTrack(region);
     const control = button("region-node-" + region.id, "", (event) => {
       if (event.detail && ignoreClick === region.id) return;
       graph.activeRegion = graph.activeRegion === region.id ? undefined : region.id;
@@ -465,12 +490,11 @@ function regionGraph(graph) {
       updateSelection();
     }, region.renderable);
     control.className = "pair-node region-node";
-    control.title = [name, region.projectPath || region.project, region.renderLabel, region.renderError, naming].filter(Boolean).join("\n");
+    control.title = [name, region.projectPath || projectName, track, naming].filter(Boolean).join("\n");
     control.dataset.linked = String(linked.length > 0);
-    const track = region.renderError || region.renderLabel;
     control.append(node("span", "pair-title", name),
-      node("span", "pair-detail", region.project && region.project + " · ",
-        node("span", "region-number", "R" + region.number), track && " · " + track),
+      node("span", "pair-detail", projectName && projectName + " · ",
+        node("span", "region-number", "R" + region.number), " · " + track),
       naming && node("span", "pair-detail route-name", naming));
     if (region.renderError) control.classList.add("render-unavailable");
     regionNodes.set(region.id, { control, port: socket(control) });
@@ -756,9 +780,10 @@ function batchRegionPicker() {
   let selectedProjects = 0;
 
   for (const group of inventory.groups) {
+    const projectName = group.name || l.unsaved + " " + group.number;
     const selected = group.regions.filter((region) => checked.has(region.id)).length;
     if (selected) selectedProjects++;
-    const rows = !query || matches(group.name) || matches(group.path)
+    const rows = !query || matches(projectName) || matches(group.path)
       ? group.regions : group.regions.filter((region) => matches(region.name));
     if (query && !rows.length) continue;
     const card = node("details", "batch-group");
@@ -768,8 +793,8 @@ function batchRegionPicker() {
       if (card.open) collapsed.delete(group.id);
       else collapsed.add(group.id);
     });
-    const title = node("strong", "batch-project-name", group.name);
-    title.title = group.path || group.name;
+    const title = node("strong", "batch-project-name", projectName);
+    title.title = group.path || projectName;
     card.append(node("summary", "batch-group-head", title, node("span", "batch-project-count", selected + " / " + group.regions.length)));
     if (!rows.length) {
       groups.push(card);
@@ -805,12 +830,12 @@ function batchRegionPicker() {
         render();
       });
       const name = region.name || l.unnamedRegion;
-      const track = region.renderError || region.renderLabel;
+      const track = renderTrack(region);
       const range = timecode(region.first) + " – " + timecode(region.first + region.length);
       const label = node("label", "batch-region" + (region.renderError ? " render-unavailable" : ""),
         check,
         node("span", "batch-region-body", node("strong", "pair-title", name),
-          node("span", "pair-detail", node("span", "region-number", "R" + region.number), track && " · " + track)),
+          node("span", "pair-detail", node("span", "region-number", "R" + region.number), " · " + track)),
         node("span", "batch-time", range));
       label.title = [name, group.path, track, range].filter(Boolean).join("\n");
       card.append(label);
@@ -858,6 +883,26 @@ function batchActions() {
   return [commands, settings, routePreview(graph, publish, "batch-preview")];
 }
 
+function languageControls() {
+  const group = node("div", "segmented language-chooser");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", state.labels.interfaceLanguage);
+  for (const [value, lang, title, accessibleName] of [
+    ["zh", "zh-CN", "中文", "简体中文"],
+    ["en", "en", "EN", "English"],
+  ]) {
+    const control = button("language-" + value, title, () => {
+      if (value !== state.language) run("language.set", { language: value }, "", applyLanguage);
+    });
+    control.className = "segment";
+    control.lang = lang;
+    control.setAttribute("aria-label", accessibleName);
+    control.setAttribute("aria-pressed", String(state.language === value));
+    group.append(control);
+  }
+  return group;
+}
+
 function render(active = document.activeElement?.dataset?.focus) {
   const l = state.labels;
   const filter = document.activeElement?.dataset?.focus === "batch-filter" ? document.activeElement : undefined;
@@ -882,7 +927,7 @@ function render(active = document.activeElement?.dataset?.focus) {
   projectName.title = l.project + " · " + state.project.project;
   const headline = node("header", "masthead",
     node("div", "brand", mark, node("div", "brand-label", node("h1", "", "PsyReaWwise"), projectName)),
-    node("label", "port", l.port, port),
+    node("div", "head-controls", node("label", "port", l.port, port), languageControls()),
   );
   const tabs = node("nav", "tabs");
   tabs.setAttribute("role", "tablist");
@@ -920,11 +965,8 @@ async function start() {
   }
   await native.events.on("message", receive);
   const session = await request("session");
-  state.labels = session.labels;
-  state.renderPresets = session.renderPresets || [];
-  state.presetError = session.presetError;
+  applyLanguage(session);
   applyProject(session.project);
-  document.documentElement.lang = session.language === "zh" ? "zh-CN" : "en";
   render();
 
   for (const [method, value] of [["setDawKeyboard", false], ["setShortcutRouting", false], ["setKeyboardCapture", true]]) {

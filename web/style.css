@@ -93,6 +93,19 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
 }
 
+.head-controls {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  flex-shrink: 0;
+}
+
+.language-chooser .segment {
+  min-width: 38px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
 .port {
   display: flex;
   align-items: center;
@@ -596,7 +609,8 @@ tbody tr:hover { background: var(--panel); }
 .status.busy { color: var(--accent); }
 
 @media (max-width: 570px) {
-  .port { display: grid; gap: 2px; }
+  .masthead { flex-wrap: wrap; gap: 10px; }
+  .head-controls { flex-basis: 100%; justify-content: space-between; }
   .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
   .tab { padding-inline: 8px; white-space: normal; text-align: left; }
   .actions { margin-left: 0; }

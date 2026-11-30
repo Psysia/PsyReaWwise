@@ -1,7 +1,7 @@
 -- @description PsyReaWwise WebView · Wwise 音频往返工作台
 -- @author Psysia
--- @version 0.2.0-beta5
--- @link https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta5
+-- @version 0.2.0-beta6
+-- @link https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta6
 
 local api = reaper
 local title = "PsyReaWwise WebView"
@@ -15,10 +15,10 @@ end
 local i18n = locale()
 local web_runtime = runtime_module()
 local function show(message)
-    api.ShowMessageBox(i18n.translator(i18n.windows_language(api))(message), title, 0)
+    api.ShowMessageBox(i18n.translator(i18n.webview_language(api))(message), title, 0)
 end
 if not web_runtime.available() then
-    local t = i18n.translator(i18n.windows_language(api))
+    local t = i18n.translator(i18n.webview_language(api))
     api.ShowMessageBox(web_runtime.prepare(directory, t), title, 0)
     return
 end

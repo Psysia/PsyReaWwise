@@ -1,5 +1,5 @@
 -- @description PsyReaWwise WebView Lua backend · Lua 后端
--- @version 0.2.0-beta5
+-- @version 0.2.0-beta6
 
 local api = reaper
 local root = debug.getinfo(1, "S").source:sub(2):match("^(.*)[\\/]+") or "."
@@ -10,8 +10,15 @@ if not locale then
     return
 end
 local i18n = locale()
-local language = i18n.app_language(api)
-local t = i18n.translator(language)
+local language = i18n.webview_language(api)
+local translate = i18n.translator(language)
+local function t(message)
+    return translate(message)
+end
+local function set_language(value)
+    api.SetExtState(section, "language", value, true)
+    translate = i18n.translator(value)
+end
 local function module(name, ...)
     local chunk, reason = loadfile(root .. "/lib/" .. name .. ".lua")
     assert(chunk, t("无法加载 PsyReaWwise 模块 %s。请重新安装。\n"):format(name) .. tostring(reason or ""))
@@ -20,8 +27,7 @@ end
 
 local web_runtime = module("runtime")
 if not web_runtime.available() then
-    api.ShowMessageBox(i18n.translator(i18n.windows_language(api))(
-        "请运行 PsyReaWwise WebView 动作以准备随包运行时。"), title, 0)
+    api.ShowMessageBox(t("请运行 PsyReaWwise WebView 动作以准备随包运行时。"), title, 0)
     return
 end
 if not api.APIExists("GetRegionOrMarker") then
@@ -36,7 +42,7 @@ local samples = module("samples", files, t)
 local workflow = module("workflow", files, project, wwise, samples, t)
 local json = module("json")
 local presets = module("presets", files, t)
-local backend = module("webview").new(t, files, project, wwise, samples, workflow, language, presets)
+local backend = module("webview").new(t, files, project, wwise, samples, workflow, language, presets, set_language)
 local update_taskbar = module("window", api, title)
 
 local key = (root .. "/PsyReaWwise_WebView_Runtime.lua"):gsub("\\", "/"):lower()

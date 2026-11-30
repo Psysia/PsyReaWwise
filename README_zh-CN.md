@@ -10,7 +10,7 @@
 
 在 REAPER 编辑 Wwise 音频，再把对应区间的渲染结果批量回写到 Wwise Originals。可以预览配对和矩阵取轨，选择 REAPER 渲染预设，并把同一份 WAV 同步到 REAPER 工程的 `Samples`。
 
-[0.2.0 Beta 5 发布说明](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta5) · [Windows x64 离线包](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta5/PsyReaWwise-WebView-0.2.0-beta5-win64.zip) · [PsyReaSFX（PRS）](https://github.com/Psysia/PsyReaSFX)
+[0.2.0 Beta 6 发布说明](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta6) · [Windows x64 离线包](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta6/PsyReaWwise-WebView-0.2.0-beta6-win64.zip) · [PsyReaSFX（PRS）](https://github.com/Psysia/PsyReaSFX)
 
 ## 安装
 
@@ -69,7 +69,7 @@
 
 ## 运行时与验证
 
-PsyReaWwise 使用 PRS 黑色配色，并读取 PRS 保存的界面语言。没有 PRS 语言设置时，使用 Windows 显示语言。
+点击面板右上角的 **中文 / EN** 即时切换界面语言，当前的预览和连线继续可用。PsyReaWwise 会记住自己的语言选择。首次启动时读取 PRS 的语言偏好，若未设置则使用 Windows 显示语言。
 
 随包提供的 ReaWebAPI 0.3.9.30-prs.3 采用 LGPL-3.0-or-later，包含匹配源码和许可证声明。 [运行时锁定清单](runtime/reawebapi/runtime-lock.json) · [ReaWebAPI](https://github.com/Psysia/ReaWebAPI)
 

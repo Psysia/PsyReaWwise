@@ -6,6 +6,7 @@ local label_keys = {
     port = "WAAPI 端口",
     project = "REAPER 工程",
     unsaved = "未保存的工程",
+    interfaceLanguage = "界面语言",
     pullTab = "导入到 REAPER",
     updateTab = "更新现有音源",
     transferTab = "传输到 Wwise",
@@ -97,6 +98,8 @@ local label_keys = {
     projectRate = "工程采样率",
     off = "关闭",
     mainMix = "主混音",
+    matrixMultiple = "矩阵中有多个输出，请为此区间选一个。",
+    matrixMissing = "请在渲染矩阵中为此区间选一个输出。",
     updateSource = "更新音源",
     newSound = "新建 Sound",
     shared = " · 共享",
@@ -111,9 +114,13 @@ local label_keys = {
     requestFailed = "无法将操作送到 REAPER。请重新打开工作台。",
 }
 
-function webview.new(t, files, project, wwise, samples, workflow, language, presets)
-    local labels = {}
-    for key, text in pairs(label_keys) do labels[key] = t(text) end
+function webview.new(t, files, project, wwise, samples, workflow, language, presets, set_language)
+    local function translated_labels()
+        local translated = {}
+        for key, key_text in pairs(label_keys) do translated[key] = t(key_text) end
+        return translated
+    end
+    local labels = translated_labels()
     local port = tonumber(api.GetExtState(section, "port"))
         or tonumber(api.GetExtState("PsyReaWwise", "port")) or 8080
     local state = {port = math.max(1, math.min(65535, math.floor(port))), epoch = 0, revision = 0,
@@ -175,19 +182,12 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
             local references = {}
             for _, use in ipairs(entry.usage) do references[#references + 1] = use.path end
             local info = plan.preset and plan.preset.view or entry.info
-            local format
-            if info then
-                local rate = info.rate == 0 and labels.projectRate or ("%g kHz"):format(info.rate / 1000)
-                local channels = info.channels == 1 and labels.mono
-                    or info.channels == 2 and labels.stereo or tostring(info.channels)
-                format = rate .. " · " .. channels
-            end
             rows[index] = {
                 name = entry.selection and entry.selection.name or files.name(entry.replacement),
                 targetId = plan.region_draft and entry.source.id,
                 originals = entry.source.relative, originalsPath = entry.source.wav,
                 references = references, existing = entry.existing == true,
-                format = format,
+                rate = info and info.rate, channels = info and info.channels,
                 sample = entry.sample and entry.sample.path,
                 replace = entry.sample and entry.sample.exists == true,
             }
@@ -245,11 +245,13 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
     end
 
     local function presenter_region(region)
+        local render_error = region.render_error
+            and (region.render_error == label_keys.matrixMultiple and "matrixMultiple" or "matrixMissing")
         return {
             id = region.key or region.id, name = region.name, number = region.number,
             first = region.first, length = region.last - region.first,
             renderable = region.can_render and not region.render_error, renderLabel = region.render_label,
-            renderError = region.render_error, matrix = region.render_track ~= nil or region.render_error ~= nil,
+            renderError = render_error, matrix = region.render_track ~= nil or region.render_error ~= nil,
         }
     end
 
@@ -260,7 +262,9 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         local regions, targets = {}, {}
         for index, region in ipairs(draft.regions) do
             local row = presenter_region(region)
-            if region.tab then row.project, row.projectPath = region.tab.name, region.tab.filename end
+            if region.tab then
+                row.project, row.projectPath, row.projectNumber = region.tab.name, region.tab.filename, region.tab.number
+            end
             regions[index] = row
         end
         for index, target in ipairs(draft.targets) do
@@ -279,12 +283,32 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         return {plan = map_regions(kind, params, params.links)}
     end
 
+    local function locale_view(read_presets)
+        local view = {labels = labels, language = language, project = project_view()}
+        if read_presets then
+            local ok, list = pcall(presets.read)
+            state.preset_error = not ok
+            view.renderPresets = ok and list or {}
+            view.presetError = not ok and tostring(list) or nil
+        end
+        return view
+    end
+
     handlers["session"] = function()
         state.pull, state.update, state.transfer = nil, nil, nil
         state.batch, state.batch_inventory = nil, nil
-        local ok, list = pcall(presets.read)
-        return {labels = labels, language = language, project = project_view(),
-            renderPresets = ok and list or {}, presetError = not ok and tostring(list) or nil}
+        return locale_view(true)
+    end
+
+    handlers["language.set"] = function(params)
+        local value = params.language
+        assert(value == "zh" or value == "en", t("请选择中文或英文界面。"))
+        if language ~= value then
+            set_language(value)
+            language = value
+            labels = translated_labels()
+        end
+        return locale_view(state.preset_error)
     end
 
     handlers["project.read"] = project_view
@@ -292,6 +316,7 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
     handlers["render.presets"] = function(params)
         require_current(params)
         local list = presets.read()
+        state.preset_error = false
         return {renderPresets = list}
     end
 
@@ -389,7 +414,8 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         for index, group in ipairs(inventory.groups) do
             local tab, regions = group.tab, {}
             for row, region in ipairs(group.regions) do regions[row] = presenter_region(region) end
-            groups[index] = {id = tab.id, name = tab.name, path = tab.filename, samples = tab.samples, regions = regions}
+            groups[index] = {id = tab.id, name = tab.name, number = tab.number, path = tab.filename,
+                samples = tab.samples, regions = regions}
         end
         return {id = inventory.id, groups = groups}
     end

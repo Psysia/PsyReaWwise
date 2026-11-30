@@ -10,7 +10,7 @@
 
 Edit Wwise audio in REAPER, then replace the selected Originals with renders from the matching regions. Review the routing, choose a REAPER render preset, and optionally sync the same WAVs to the REAPER project's `Samples` folder.
 
-[0.2.0 Beta 5 release notes](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta5) · [Windows x64 ZIP](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta5/PsyReaWwise-WebView-0.2.0-beta5-win64.zip) · [PsyReaSFX (PRS)](https://github.com/Psysia/PsyReaSFX)
+[0.2.0 Beta 6 release notes](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta6) · [Windows x64 ZIP](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta6/PsyReaWwise-WebView-0.2.0-beta6-win64.zip) · [PsyReaSFX (PRS)](https://github.com/Psysia/PsyReaSFX)
 
 ## Install
 
@@ -69,7 +69,7 @@ Find, audition, and organize local sound effects in **PsyReaSFX (PRS)**. Its REA
 
 ## Runtime and verification
 
-PsyReaWwise uses the PRS dark palette and the language selected in PRS. The Windows display language sets the default when PRS has no language preference.
+Use **中文 / EN** in the header to switch PsyReaWwise's interface language while keeping the current preview and routes. PsyReaWwise remembers its own choice. On first launch it uses the PRS language preference, then the Windows display language if no preference is set.
 
 The package ships ReaWebAPI 0.3.9.30-prs.3 under LGPL-3.0-or-later and includes the corresponding source and license notices. [Runtime lock](runtime/reawebapi/runtime-lock.json) · [ReaWebAPI](https://github.com/Psysia/ReaWebAPI)
 
