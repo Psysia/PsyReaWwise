@@ -10,7 +10,7 @@
 
 在 REAPER 编辑 Wwise 音频，再把对应区间的渲染结果批量回写到 Wwise Originals。可以预览配对和矩阵取轨，选择 REAPER 渲染预设，并把同一份 WAV 同步到 REAPER 工程的 `Samples`。
 
-[0.2.0 Beta 4 发布说明](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta4) · [Windows x64 离线包](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta4/PsyReaWwise-WebView-0.2.0-beta4-win64.zip) · [PsyReaSFX（PRS）](https://github.com/Psysia/PsyReaSFX)
+[0.2.0 Beta 5 发布说明](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta5) · [Windows x64 离线包](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta5/PsyReaWwise-WebView-0.2.0-beta5-win64.zip) · [PsyReaSFX（PRS）](https://github.com/Psysia/PsyReaSFX)
 
 ## 安装
 
@@ -40,6 +40,15 @@
 
 **同步到 Samples** 默认勾选。同一份 WAV 会写到当前 `.rpp` 同级的 `Samples`，也可以选用已有导出目录。预览会标明哪份 Samples 副本将新增或替换。
 
+## 跨工程批量替换
+
+1. 打开 **跨工程替换**。列表按已打开的 REAPER 工程标签页分组，可按工程名或区间名筛选，再勾选需要渲染的区间。
+2. 在 Wwise 选中目标 WAV，点击 **预览传输**。唯一同名的区间和 WAV 会自动配对。其余配对可拖线，右侧各目标会显示副本路径。
+3. 选择 **各工程 Samples** 时，副本写入每个区间所属工程的 `.rpp` 同级 `Samples`，或该工程已配置的导出目录。选择 **统一目录** 可把所有副本写到选定文件夹。关闭 **同步渲染副本** 时，只回写 Wwise。
+4. 点击 **渲染并替换**。区间按所属工程的渲染路由输出。全部渲染暂存后再替换 Wwise WAV，完成后会恢复原来的激活标签页。
+
+打开或关闭工程、更改区间范围或矩阵后，可用 **刷新工程** 更新列表。预览会提示指向同一导出路径的重名文件。未保存工程可以使用统一目录，也可以保存后使用默认 Samples 路径。
+
 ### 预设与输出
 
 选择包含一个 WAV 输出的预设用于 Wwise 替换。第二输出格式会渲染到暂存目录。使用预设时，每个已连线区间渲染一次。使用 PRW 默认设置时，按目标 WAV 的采样率和声道数渲染，同一区间的同格式目标共用一份渲染结果。加载 SWS 时，还可应用预设中的渲染速度、重采样模式和内部工程采样率选项。批量渲染结束后，PRW 会恢复原渲染设置和区间选择。
@@ -64,4 +73,4 @@ PsyReaWwise 使用 PRS 黑色配色，并读取 PRS 保存的界面语言。没�
 
 随包提供的 ReaWebAPI 0.3.9.30-prs.3 采用 LGPL-3.0-or-later，包含匹配源码和许可证声明。 [运行时锁定清单](runtime/reawebapi/runtime-lock.json) · [ReaWebAPI](https://github.com/Psysia/ReaWebAPI)
 
-双语连线面板通过了无界面 Chromium 测试。隔离 REAPER 7.86 与 WwiseConsole 验证了一对多替换、矩阵取轨、预设格式、峰值标准化和 Samples 副本。原生浮窗测试验证了最小化后恢复同一个窗口。原生停靠待实机验收。
+双语连线面板通过了无界面 Chromium 测试。隔离 REAPER 7.86 与 WwiseConsole 验证了一对多替换、跨工程矩阵取轨、预设格式、峰值标准化和两种副本目录。原生浮窗测试验证了最小化后恢复同一个窗口。原生停靠待实机验收。

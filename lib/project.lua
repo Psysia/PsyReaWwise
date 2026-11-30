@@ -50,56 +50,72 @@ local function selected_items(current)
     return items
 end
 
-function project.selection(current, mode)
+function project.tabs()
+    local tabs = {}
+    while true do
+        local current, filename = api.EnumProjects(#tabs, "")
+        if not current then break end
+        tabs[#tabs + 1] = {
+            current = current, id = tostring(current), filename = filename or "",
+            name = files.name(filename or "") or t("未保存的工程") .. " " .. (#tabs + 1),
+        }
+    end
+    return tabs
+end
+
+function project.regions(current, selected_only)
     local entries = {}
-    if mode == "items" then
-        for _, item in ipairs(selected_items(current)) do
-            local _, id = api.GetSetMediaItemInfo_String(item, "GUID", "", false)
-            local _, value = api.GetSetMediaItemInfo_String(item, item_key, "", false)
-            local take = api.GetActiveTake(item)
-            entries[#entries + 1] = {
-                handle = item, id = id, binding = unpack_binding(value or ""),
-                name = take and api.GetTakeName(take) or t("空素材"),
-                can_render = take ~= nil and not api.TakeIsMIDI(take)
-                    and api.GetMediaItemInfo_Value(item, "D_LENGTH") > 0,
+    local settings = api.GetSetProjectInfo(current, "RENDER_SETTINGS", 0, false)
+    local use_matrix = math.floor(settings / 8) % 2 == 1
+    for index = 0, api.GetNumRegionsOrMarkers(current) - 1 do
+        local region = api.GetRegionOrMarker(current, index, "")
+        if region and api.GetRegionOrMarkerInfo_Value(current, region, "B_ISREGION") == 1
+            and (not selected_only or api.GetRegionOrMarkerInfo_Value(current, region, "B_UISEL") == 1) then
+            local _, id = api.GetSetRegionOrMarkerInfo_String(current, region, "GUID", "", false)
+            local _, name = api.GetSetRegionOrMarkerInfo_String(current, region, "P_NAME", "", false)
+            local _, value = api.GetProjExtState(current, region_section, id)
+            local first = api.GetRegionOrMarkerInfo_Value(current, region, "D_STARTPOS")
+            local last = api.GetRegionOrMarkerInfo_Value(current, region, "D_ENDPOS")
+            local number = api.GetRegionOrMarkerInfo_Value(current, region, "I_NUMBER")
+            local entry = {
+                handle = region, id = id, binding = unpack_binding(value or ""), name = name,
+                number = number, first = first, last = last, can_render = last > first,
             }
-        end
-    else
-        local settings = api.GetSetProjectInfo(current, "RENDER_SETTINGS", 0, false)
-        local use_matrix = math.floor(settings / 8) % 2 == 1
-        for index = 0, api.GetNumRegionsOrMarkers(current) - 1 do
-            local region = api.GetRegionOrMarker(current, index, "")
-            if region and api.GetRegionOrMarkerInfo_Value(current, region, "B_ISREGION") == 1
-                and api.GetRegionOrMarkerInfo_Value(current, region, "B_UISEL") == 1 then
-                local _, id = api.GetSetRegionOrMarkerInfo_String(current, region, "GUID", "", false)
-                local _, name = api.GetSetRegionOrMarkerInfo_String(current, region, "P_NAME", "", false)
-                local _, value = api.GetProjExtState(current, region_section, id)
-                local first = api.GetRegionOrMarkerInfo_Value(current, region, "D_STARTPOS")
-                local last = api.GetRegionOrMarkerInfo_Value(current, region, "D_ENDPOS")
-                local number = api.GetRegionOrMarkerInfo_Value(current, region, "I_NUMBER")
-                local entry = {
-                    handle = region, id = id, binding = unpack_binding(value or ""), name = name,
-                    number = number, first = first, last = last, can_render = last > first,
-                }
-                local track = api.EnumRegionRenderMatrix(current, number, 0)
-                if track then
-                    use_matrix = true
-                    entry.render_track = api.GetTrackGUID(track)
-                    local _, track_name = api.GetTrackName(track, "")
-                    entry.render_label = track == api.GetMasterTrack(current) and t("主混音") or track_name
-                    if api.EnumRegionRenderMatrix(current, number, 1) then
-                        entry.render_error = t("矩阵中有多个输出，请为此区间选一个。")
-                    end
+            local track = api.EnumRegionRenderMatrix(current, number, 0)
+            if track then
+                if selected_only then use_matrix = true end
+                entry.render_track = api.GetTrackGUID(track)
+                local _, track_name = api.GetTrackName(track, "")
+                entry.render_label = track == api.GetMasterTrack(current) and t("主混音") or track_name
+                if api.EnumRegionRenderMatrix(current, number, 1) then
+                    entry.render_error = t("矩阵中有多个输出，请为此区间选一个。")
                 end
-                entries[#entries + 1] = entry
             end
+            entries[#entries + 1] = entry
         end
-        for _, entry in ipairs(entries) do
-            if not entry.render_track then
-                if use_matrix then entry.render_error = t("请在渲染矩阵中为此区间选一个输出。")
-                else entry.render_label = t("主混音") end
-            end
+    end
+    for _, entry in ipairs(entries) do
+        if not entry.render_track then
+            if use_matrix then entry.render_error = t("请在渲染矩阵中为此区间选一个输出。")
+            else entry.render_label = t("主混音") end
         end
+    end
+    return entries
+end
+
+function project.selection(current, mode)
+    if mode ~= "items" then return project.regions(current, true) end
+    local entries = {}
+    for _, item in ipairs(selected_items(current)) do
+        local _, id = api.GetSetMediaItemInfo_String(item, "GUID", "", false)
+        local _, value = api.GetSetMediaItemInfo_String(item, item_key, "", false)
+        local take = api.GetActiveTake(item)
+        entries[#entries + 1] = {
+            handle = item, id = id, binding = unpack_binding(value or ""),
+            name = take and api.GetTakeName(take) or t("空素材"),
+            can_render = take ~= nil and not api.TakeIsMIDI(take)
+                and api.GetMediaItemInfo_Value(item, "D_LENGTH") > 0,
+        }
     end
     return entries
 end
@@ -356,7 +372,7 @@ function project.render(current, mode, entries, preset)
         for _, region in ipairs(regions) do set_region_selected(current, region, 0) end
 
         if preset and mode == "regions" then
-            render_region_batch(current, entries, files.join(files.directory(entries[1].stage), "Preset"), number, string_setting)
+            render_region_batch(current, entries, files.join(entries[1].stage, "Preset"), number, string_setting)
             return
         end
 
@@ -395,8 +411,23 @@ function project.render(current, mode, entries, preset)
 
     if item_in_render then api.SetMediaItemSelected(item_in_render, false) end
     for _, item in ipairs(selection) do api.SetMediaItemSelected(item, true) end
+    if selected_bounds then
+        for _, entry in ipairs(entries) do set_region_selected(current, entry.selection, 0) end
+    end
     for _, region in ipairs(regions) do set_region_selected(current, region, 1) end
     api.UpdateArrange()
+    if not ok then error(problem, 0) end
+end
+
+function project.render_tab(current, entries, preset)
+    local previous = api.EnumProjects(-1, "")
+    if current == previous then return project.render(current, "regions", entries, preset) end
+    api.SelectProjectInstance(current)
+    local ok, problem = pcall(function()
+        assert(api.EnumProjects(-1, "") == current, t("无法激活 REAPER 工程标签页。"))
+        project.render(current, "regions", entries, preset)
+    end)
+    if api.ValidatePtr(previous, "ReaProject*") then api.SelectProjectInstance(previous) end
     if not ok then error(problem, 0) end
 end
 

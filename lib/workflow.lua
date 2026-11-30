@@ -134,6 +134,35 @@ end
 
 workflow.preview = make_plan
 
+function workflow.batch_inventory()
+    local groups, by_key = {}, {}
+    for _, tab in ipairs(project.tabs()) do
+        tab.samples = samples.directory(tab.current, tab.filename)
+        local regions = project.regions(tab.current)
+        for _, region in ipairs(regions) do
+            region.key, region.tab = tab.id .. ":" .. region.id, tab
+            by_key[region.key] = region
+        end
+        groups[#groups + 1] = {tab = tab, regions = regions}
+    end
+    return {groups = groups, by_key = by_key}
+end
+
+local function resolve_batch_regions(before)
+    local inventory = workflow.batch_inventory()
+    local regions = {}
+    for index, previous in ipairs(before) do
+        local actual = inventory.by_key[previous.key]
+        assert(actual and files.key(actual.tab.filename) == files.key(previous.tab.filename)
+            and actual.name == previous.name and actual.first == previous.first and actual.last == previous.last
+            and actual.number == previous.number and actual.render_track == previous.render_track
+            and actual.render_error == previous.render_error,
+            t("工程或区间已变化，请刷新工程列表后重新预览。\n") .. previous.tab.name .. " · " .. previous.name)
+        regions[index] = actual
+    end
+    return regions
+end
+
 local function same_target(first, second)
     return first.id:lower() == second.id:lower() and first.parent:lower() == second.parent:lower()
         and first.name == second.name and first.path == second.path and first.language == second.language
@@ -148,7 +177,8 @@ local function check_preview(before, current)
     for _, entry in ipairs(before.entries) do by_id[entry[key].id] = entry end
     for _, entry in ipairs(current.entries) do
         local previous = by_id[entry[key].id]
-        assert(previous and previous.selection.id == entry.selection.id, t("REAPER 选择发生变化，请重新预览。"))
+        assert(previous and (previous.selection.key or previous.selection.id) == (entry.selection.key or entry.selection.id),
+            t("REAPER 选择发生变化，请重新预览。"))
         assert(previous.selection.render_track == entry.selection.render_track,
             t("REAPER 区间渲染矩阵已变化，请重新预览。"))
         assert(same_target(previous.source, entry.source) and previous.usage_key == entry.usage_key
@@ -164,25 +194,56 @@ local function verify_sample_directory(preview)
     assert(current and files.key(current) == files.key(preview.sample_directory), t("Samples 目录已变化，请重新预览。"))
 end
 
+local function group_regions(plan, completed)
+    local groups, by_project = {}, {}
+    for index, entry in ipairs(plan.entries) do
+        local tab = entry.selection.tab
+        local current = tab and tab.current or plan.current
+        local group = by_project[current]
+        if not group then
+            group = {current = current, entries = {}, completed = 0}
+            by_project[current], groups[#groups + 1] = group, group
+        end
+        group.entries[#group.entries + 1] = entry
+        if completed and index <= completed then group.completed = group.completed + 1 end
+    end
+    return groups
+end
+
 local function render_existing(plan)
     if not plan.region_draft then
         project.render(plan.current, plan.mode, plan.entries, plan.preset)
         return
     end
 
-    local renders, by_key, copies = {}, {}, {}
-    for _, entry in ipairs(plan.entries) do
-        local key = entry.selection.id
-        if not plan.preset then key = ("%s:%d:%d"):format(key, entry.info.rate, entry.info.channels) end
-        local render = by_key[key]
-        if render then
-            copies[#copies + 1] = {source = render.replacement, destination = entry.replacement}
-        else
-            renders[#renders + 1], by_key[key] = entry, entry
+    local copies = {}
+    for _, group in ipairs(group_regions(plan)) do
+        local matrix, mix, by_key = {}, {}, {}
+        for _, entry in ipairs(group.entries) do
+            local key = entry.selection.id
+            if not plan.preset then key = ("%s:%d:%d"):format(key, entry.info.rate, entry.info.channels) end
+            local render = by_key[key]
+            if render then
+                copies[#copies + 1] = {source = render.replacement, destination = entry.replacement}
+            else
+                local renders = entry.selection.render_track and matrix or mix
+                renders[#renders + 1], by_key[key] = entry, entry
+            end
+        end
+        for _, renders in ipairs({matrix, mix}) do
+            if #renders > 0 then
+                if plan.region_draft.batch then project.render_tab(group.current, renders, plan.preset)
+                else project.render(group.current, "regions", renders, plan.preset) end
+            end
         end
     end
-    project.render(plan.current, plan.mode, renders, plan.preset)
     for _, copy in ipairs(copies) do files.copy(copy.source, copy.destination) end
+end
+
+local function rename_published_regions(plan, completed)
+    for _, group in ipairs(group_regions(plan, completed)) do
+        if group.completed > 0 then project.rename_regions(group.current, group.entries, group.completed) end
+    end
 end
 
 local function publish_existing(plan)
@@ -205,7 +266,11 @@ local function publish_existing(plan)
         end
 
         render_existing(plan)
-        assert(reaper.EnumProjects(-1, "") == plan.current, t("REAPER 已切换工程，请重新预览。"))
+        if plan.region_draft and plan.region_draft.batch then
+            resolve_batch_regions(plan.region_draft.regions)
+        else
+            assert(reaper.EnumProjects(-1, "") == plan.current, t("REAPER 已切换工程，请重新预览。"))
+        end
 
         wwise.session(plan.port, function()
             local origin = verify_origin(plan.origin)
@@ -245,7 +310,7 @@ local function publish_existing(plan)
     end)
 
     if plan.region_draft and completed > 0 then
-        local renamed, rename_error = pcall(project.rename_regions, plan.current, plan.entries, completed)
+        local renamed, rename_error = pcall(rename_published_regions, plan, completed)
         if not renamed then
             problem = ok and rename_error or (tostring(problem) .. "\n" .. tostring(rename_error))
             ok = false
@@ -254,10 +319,13 @@ local function publish_existing(plan)
 
     if not ok then
         local summary = (t("已核验 %d / %d 个更新。")):format(completed, #plan.entries)
-        if plan.sample_directory then summary = summary .. (t(" Samples 已同步 %d 个。")):format(mirrored) end
+        if plan.sample_directory or plan.per_project_samples then
+            summary = summary .. (t(" Samples 已同步 %d 个。")):format(mirrored)
+        end
         error(summary .. "\n" .. tostring(problem) .. t("\n暂存与备份目录\n") .. directory, 0)
     end
-    return {count = completed, mirrored = mirrored, directory = directory, sample_directory = plan.sample_directory}
+    return {count = completed, mirrored = mirrored, directory = directory,
+        sample_directory = plan.sample_directory, per_project_samples = plan.per_project_samples}
 end
 
 function workflow.update(preview)
@@ -321,6 +389,20 @@ function workflow.read_region_transfer(current, port)
     if #regions > 0 then return read_region_transfer(current, port, regions) end
 end
 
+function workflow.read_batch_transfer(port, inventory, keys)
+    assert(type(keys) == "table" and #keys > 0, t("请勾选要替换的 REAPER 区间。"))
+    local selected, seen = {}, {}
+    for _, key in ipairs(keys) do
+        local region = inventory.by_key[key]
+        assert(region and not seen[key], t("工程或区间已变化，请刷新工程列表后重新预览。\n"))
+        selected[#selected + 1], seen[key] = region, true
+    end
+    local regions = resolve_batch_regions(selected)
+    local draft = read_region_transfer(regions[1].tab.current, port, regions)
+    draft.batch = true
+    return draft
+end
+
 local function wav_stem(name)
     return name:lower():gsub("%.wav$", "")
 end
@@ -330,7 +412,7 @@ function workflow.match_regions(draft)
     for _, region in ipairs(draft.regions) do
         local key = wav_stem(region.name)
         if region.can_render and not region.render_error and key ~= "" then
-            regions[key] = regions[key] == nil and region.id
+            regions[key] = regions[key] == nil and (region.key or region.id)
         end
     end
     for _, target in ipairs(draft.targets) do
@@ -343,11 +425,11 @@ function workflow.match_regions(draft)
     return links
 end
 
-function workflow.preview_region_transfer(draft, links, sample_directory, preset)
+function workflow.preview_region_transfer(draft, links, sample_directory, preset, per_project_samples)
     local invalid = t("每个 Wwise WAV 需要连接一个可用的 REAPER 区间。请检查连线。")
     assert(type(links) == "table", invalid)
     local entries, by_region, validated = {}, {}, {}
-    for _, region in ipairs(draft.regions) do by_region[region.id] = region end
+    for _, region in ipairs(draft.regions) do by_region[region.key or region.id] = region end
     for _, target in ipairs(draft.targets) do
         local id = links[target.source.id]
         if id ~= nil then
@@ -359,19 +441,21 @@ function workflow.preview_region_transfer(draft, links, sample_directory, preset
         end
     end
     for target in pairs(links) do assert(validated[target], invalid) end
-    samples.plan(entries, sample_directory)
-    return {current = draft.current, port = draft.port, mode = "regions", origin = draft.origin, entries = entries,
-        sample_directory = sample_directory, region_draft = draft, links = validated, preset = preset}
+    samples.plan(entries, sample_directory, per_project_samples)
+    local staging_project = draft.batch and entries[1] and entries[1].selection.tab.current or draft.current
+    return {current = staging_project, port = draft.port, mode = "regions", origin = draft.origin, entries = entries,
+        sample_directory = sample_directory, per_project_samples = per_project_samples,
+        region_draft = draft, links = validated, preset = preset}
 end
 
 local function refresh_region_plan(preview)
     local before = preview.region_draft
-    local actual = project.selection(preview.current, "regions")
+    local actual = before.batch and resolve_batch_regions(before.regions) or project.selection(preview.current, "regions")
     local original = {}
-    for _, region in ipairs(before.regions) do original[region.id] = region end
+    for _, region in ipairs(before.regions) do original[region.key or region.id] = region end
     assert(#actual == #before.regions, t("REAPER 选择发生变化，请重新预览。"))
     for _, region in ipairs(actual) do
-        local previous = original[region.id]
+        local previous = original[region.key or region.id]
         assert(previous and region.name == previous.name and region.first == previous.first and region.last == previous.last,
             t("REAPER 区间选择、名称或范围已变化，请重新预览。"))
         assert(region.render_track == previous.render_track and region.render_error == previous.render_error,
@@ -379,12 +463,14 @@ local function refresh_region_plan(preview)
     end
 
     local refreshed = read_region_transfer(preview.current, preview.port, actual, before.origin)
+    refreshed.batch = before.batch
     assert(#refreshed.targets == #before.targets, t("Wwise 选中的 WAV 已变化，请重新预览。"))
     for _, target in ipairs(before.targets) do
         assert(refreshed.by_id[target.source.id], t("Wwise 选中的 WAV 已变化，请重新预览。"))
     end
 
-    local plan = workflow.preview_region_transfer(refreshed, preview.links, preview.sample_directory, preview.preset)
+    local plan = workflow.preview_region_transfer(refreshed, preview.links, preview.sample_directory,
+        preview.preset, preview.per_project_samples)
     check_preview(preview, plan)
     return plan
 end
@@ -515,6 +601,9 @@ local function verify_original(entry)
 end
 
 function workflow.transfer(preview)
+    if preview.region_draft and preview.region_draft.batch then
+        return publish_existing(refresh_region_plan(preview))
+    end
     assert(reaper.EnumProjects(-1, "") == preview.current, t("REAPER 已切换工程，请重新预览。"))
     verify_sample_directory(preview)
     if preview.region_draft then

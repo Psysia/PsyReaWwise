@@ -2,11 +2,14 @@ local files, t = ...
 local samples = {}
 local section, key = "PsyReaWwise", "SamplesFolder"
 
-function samples.directory(project)
+function samples.directory(project, filename)
     local _, custom = reaper.GetProjExtState(project, section, key)
     if custom and custom ~= "" then return custom, true end
-    local active, path = reaper.EnumProjects(-1, "")
-    local folder = active == project and path and files.directory(path)
+    if filename == nil then
+        local active, path = reaper.EnumProjects(-1, "")
+        filename = active == project and path or ""
+    end
+    local folder = files.directory(filename)
     if folder then return files.join(folder, "Samples"), false end
 end
 
@@ -15,12 +18,17 @@ function samples.set_directory(project, path)
     reaper.MarkProjectDirty(project)
 end
 
-function samples.plan(entries, directory)
-    if not directory then return end
+function samples.plan(entries, directory, per_project)
+    if not directory and not per_project then return end
     local seen, originals = {}, {}
     for _, entry in ipairs(entries) do originals[files.key(entry.source.wav)] = true end
     for _, entry in ipairs(entries) do
-        local path = files.join(directory, files.name(entry.source.wav))
+        local folder = directory
+        if per_project then
+            local tab = entry.selection.tab
+            folder = assert(tab.samples, t("请保存工程 %s，或为跨工程替换选择统一导出目录。"):format(tab.name))
+        end
+        local path = files.join(folder, files.name(entry.source.wav))
         local path_key = files.key(path)
         assert(not originals[path_key], t("Samples 和 Wwise Originals 指向同一个文件\n") .. path)
         assert(not seen[path_key], t("多个渲染目标在 Samples 中重名\n") .. path)

@@ -9,6 +9,23 @@ local label_keys = {
     pullTab = "导入到 REAPER",
     updateTab = "更新现有音源",
     transferTab = "传输到 Wwise",
+    batchTab = "跨工程替换",
+    batchRefresh = "刷新工程",
+    batchChooseRegions = "调整区间选择",
+    batchReading = "正在读取打开的 REAPER 工程…",
+    batchHint = "勾选区间，在 Wwise 选中目标 WAV，然后预览连线。",
+    batchEmpty = "打开的 REAPER 工程中没有区间。",
+    batchFilter = "筛选工程或区间",
+    batchNoResults = "没有匹配的工程或区间。",
+    batchCount = "已勾选 %d 个区间 · %d 个工程",
+    batchSelectVisible = "全选可见区间",
+    batchClearVisible = "取消可见勾选",
+    batchSync = "同步渲染副本",
+    batchProjectSamples = "各工程 Samples",
+    batchSharedFolder = "统一目录",
+    batchChooseFolder = "选择导出目录",
+    batchFolderHint = "请选择跨工程替换的统一导出目录。",
+    batchRenderSource = "按各区间的渲染路由",
     readSelection = "读取 Wwise 选中项",
     pullHint = "在 Wwise 里选中音源、Sound 或容器，然后读取选中项。",
     emptySelection = "当前选择下没有 AudioFileSource。",
@@ -99,7 +116,8 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
     for key, text in pairs(label_keys) do labels[key] = t(text) end
     local port = tonumber(api.GetExtState(section, "port"))
         or tonumber(api.GetExtState("PsyReaWwise", "port")) or 8080
-    local state = {port = math.max(1, math.min(65535, math.floor(port))), epoch = 0, revision = 0}
+    local state = {port = math.max(1, math.min(65535, math.floor(port))), epoch = 0, revision = 0,
+        batch_folder = api.GetExtState(section, "batchSamples") or ""}
     local handlers = {}
 
     local function refresh()
@@ -120,6 +138,7 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
             epoch = state.epoch, port = state.port,
             project = (state.filename and files.name(state.filename)) or labels.unsaved,
             samples = state.folder or "", customSamples = custom == true,
+            batchFolder = state.batch_folder,
             waapi = wwise.available() == true,
         }
     end
@@ -176,18 +195,22 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         return {
             id = state.revision, rows = rows, project = plan.origin.name,
             matrix = plan.mode == "regions" and plan.entries[1].selection.render_track ~= nil,
-            syncSamples = plan.sample_directory ~= nil,
+            syncSamples = plan.sample_directory ~= nil or plan.per_project_samples == true,
             target = plan.target and plan.target.path,
             folder = plan.location and workflow.originals_directory(plan.location),
         }
     end
 
     local function publish_preview(kind, params, operation)
-        require_current(params)
+        if kind ~= "batch" then require_current(params) end
         local prepared = state[kind]
         assert(prepared and prepared.plan and prepared.id == params.preview, t("请先重新预览。"))
         state[kind] = nil
         local report = operation(prepared.plan)
+        if kind == "batch" and (report.sample_directory or report.per_project_samples) then
+            return {message = t("Wwise 已核验 %d 个 WAV，已导出 %d 份副本。暂存与备份在\n%s")
+                :format(report.count, report.mirrored, report.directory)}
+        end
         if report.sample_directory then
             return {message = t("Wwise 已核验 %d 个 WAV，Samples 已同步 %d 个。暂存与备份在\n%s")
                 :format(report.count, report.mirrored, report.directory)}
@@ -200,16 +223,65 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         return assert(state.folder, labels.samplesHint)
     end
 
-    local function map_regions(params, links)
-        local saved = state.transfer
+    local function map_regions(kind, params, links)
+        local saved = state[kind]
         saved.id, saved.plan = nil, nil
-        local plan = workflow.preview_region_transfer(saved.draft, links, sample_destination(params),
-            presets.resolve(params.renderPreset))
-        if #plan.entries > 0 then return store_preview("transfer", plan) end
+        local directory, per_project
+        if kind == "batch" then
+            if params.syncSamples ~= false then
+                assert(params.sampleMode == "project" or params.sampleMode == "folder", labels.batchFolderHint)
+                if params.sampleMode == "project" then per_project = true
+                else
+                    assert(state.batch_folder ~= "", labels.batchFolderHint)
+                    directory = state.batch_folder
+                end
+            end
+        else
+            directory = sample_destination(params)
+        end
+        local plan = workflow.preview_region_transfer(saved.draft, links, directory,
+            presets.resolve(params.renderPreset), per_project)
+        if #plan.entries > 0 then return store_preview(kind, plan) end
+    end
+
+    local function presenter_region(region)
+        return {
+            id = region.key or region.id, name = region.name, number = region.number,
+            first = region.first, length = region.last - region.first,
+            renderable = region.can_render and not region.render_error, renderLabel = region.render_label,
+            renderError = region.render_error, matrix = region.render_track ~= nil or region.render_error ~= nil,
+        }
+    end
+
+    local function store_region_draft(kind, draft, params)
+        state.revision = state.revision + 1
+        local key = state.revision
+        state[kind] = {key = key, draft = draft}
+        local regions, targets = {}, {}
+        for index, region in ipairs(draft.regions) do
+            local row = presenter_region(region)
+            if region.tab then row.project, row.projectPath = region.tab.name, region.tab.filename end
+            regions[index] = row
+        end
+        for index, target in ipairs(draft.targets) do
+            targets[index] = {id = target.source.id, name = target.name, originals = target.source.relative,
+                originalsPath = target.source.wav, references = #target.usage}
+        end
+        local links = workflow.match_regions(draft)
+        local ok, plan = pcall(map_regions, kind, params, links)
+        return {kind = "regions", batch = draft.batch, draft = key, regions = regions, targets = targets, links = links,
+            plan = ok and plan or nil, message = not ok and tostring(plan) or nil, error = not ok or nil}
+    end
+
+    local function mapped_view(kind, params)
+        local saved = state[kind]
+        assert(saved and saved.draft and saved.key == params.draft, t("请先重新预览。"))
+        return {plan = map_regions(kind, params, params.links)}
     end
 
     handlers["session"] = function()
         state.pull, state.update, state.transfer = nil, nil, nil
+        state.batch, state.batch_inventory = nil, nil
         local ok, list = pcall(presets.read)
         return {labels = labels, language = language, project = project_view(),
             renderPresets = ok and list or {}, presetError = not ok and tostring(list) or nil}
@@ -229,6 +301,7 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
             t("WAAPI 端口必须是 1 到 65535 的整数。"))
         state.port = value
         state.pull, state.update, state.transfer = nil, nil, nil
+        state.batch = nil
         api.SetExtState(section, "port", tostring(value), true)
         return project_view()
     end
@@ -291,25 +364,7 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
         local current = require_current(params)
         state.transfer = nil
         local draft = workflow.read_region_transfer(current, state.port)
-        if draft then
-            state.revision = state.revision + 1
-            local key = state.revision
-            state.transfer = {key = key, draft = draft}
-            local regions, targets = {}, {}
-            for index, region in ipairs(draft.regions) do
-                regions[index] = {id = region.id, name = region.name, number = region.number,
-                    renderable = region.can_render and not region.render_error, renderLabel = region.render_label,
-                    renderError = region.render_error, matrix = region.render_track ~= nil or region.render_error ~= nil}
-            end
-            for index, target in ipairs(draft.targets) do
-                targets[index] = {id = target.source.id, name = target.name, originals = target.source.relative,
-                    originalsPath = target.source.wav, references = #target.usage}
-            end
-            local links = workflow.match_regions(draft)
-            local ok, plan = pcall(map_regions, params, links)
-            return {kind = "regions", draft = key, regions = regions, targets = targets, links = links,
-                plan = ok and plan or nil, message = not ok and tostring(plan) or nil, error = not ok or nil}
-        end
+        if draft then return store_region_draft("transfer", draft, params) end
         assert(params.placement == "same" or params.placement == "parent", t("无效的 Wwise 传输层级。"))
         return store_preview("transfer",
             workflow.preview_transfer(current, state.port, params.placement, sample_destination(params),
@@ -318,13 +373,51 @@ function webview.new(t, files, project, wwise, samples, workflow, language, pres
 
     handlers["transfer.map"] = function(params)
         require_current(params)
-        local saved = state.transfer
-        assert(saved and saved.draft and saved.key == params.draft, t("请先重新预览。"))
-        return {plan = map_regions(params, params.links)}
+        return mapped_view("transfer", params)
     end
 
     handlers["transfer.publish"] = function(params)
         return publish_preview("transfer", params, workflow.transfer)
+    end
+
+    handlers["batch.read"] = function()
+        local inventory = workflow.batch_inventory()
+        state.revision = state.revision + 1
+        inventory.id = state.revision
+        state.batch_inventory, state.batch = inventory, nil
+        local groups = {}
+        for index, group in ipairs(inventory.groups) do
+            local tab, regions = group.tab, {}
+            for row, region in ipairs(group.regions) do regions[row] = presenter_region(region) end
+            groups[index] = {id = tab.id, name = tab.name, path = tab.filename, samples = tab.samples, regions = regions}
+        end
+        return {id = inventory.id, groups = groups}
+    end
+
+    handlers["batch.preview"] = function(params)
+        local inventory = state.batch_inventory
+        assert(inventory and inventory.id == params.scan, t("工程或区间已变化，请刷新工程列表后重新预览。\n"))
+        state.batch = nil
+        return store_region_draft("batch", workflow.read_batch_transfer(state.port, inventory, params.ids), params)
+    end
+
+    handlers["batch.map"] = function(params)
+        return mapped_view("batch", params)
+    end
+
+    handlers["batch.samples.choose"] = function()
+        local accepted, path = api.GetUserFileName(3, labels.batchChooseFolder, state.batch_folder, "")
+        if not accepted or not path or path == "" then return {message = t("已取消目录选择。")} end
+        state.batch_folder = path
+        api.SetExtState(section, "batchSamples", path, true)
+        if state.batch then state.batch.id, state.batch.plan = nil, nil end
+        return {project = project_view(), changed = true, message = t("跨工程导出目录已设置。")}
+    end
+
+    handlers["batch.publish"] = function(params)
+        local report = publish_preview("batch", params, workflow.transfer)
+        report.inventory = handlers["batch.read"]()
+        return report
     end
 
     return {

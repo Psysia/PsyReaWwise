@@ -11,6 +11,14 @@ const state = {
   renderPreset: "",
   renderPresets: [],
   checked: new Set(),
+  batch: {
+    checked: new Set(),
+    collapsed: new Set(),
+    query: "",
+    syncSamples: true,
+    sampleMode: "project",
+    renderPreset: "",
+  },
   status: "",
 };
 const native = window.reaper;
@@ -67,6 +75,7 @@ function applyProject(next) {
     state.pull = state.update = state.transfer = undefined;
     state.checked = new Set();
   }
+  if (old?.port !== next.port) state.batch.graph = undefined;
   state.project = next;
 }
 
@@ -137,15 +146,22 @@ function textCell(text, title, css) {
   return cell;
 }
 
-function samplesControls() {
-  const l = state.labels;
+function toggleSwitch(key, label, checked, change) {
   const check = node("input");
   check.type = "checkbox";
-  check.checked = state.syncSamples;
+  check.checked = checked;
   check.disabled = state.busy;
-  check.dataset.focus = "sync-samples";
-  check.addEventListener("change", () => {
-    state.syncSamples = check.checked;
+  check.dataset.focus = key;
+  check.addEventListener("change", () => change(check.checked));
+  const track = node("span", "switch-track");
+  track.setAttribute("aria-hidden", "true");
+  return node("label", "toggle sync-toggle", check, track, label);
+}
+
+function samplesControls() {
+  const l = state.labels;
+  const toggle = toggleSwitch("sync-samples", l.syncSamples, state.syncSamples, (checked) => {
+    state.syncSamples = checked;
     state.update = undefined;
     if (state.transfer?.kind === "regions") {
       remapRegions(state.transfer);
@@ -154,9 +170,6 @@ function samplesControls() {
     state.transfer = undefined;
     render();
   });
-  const switchTrack = node("span", "switch-track");
-  switchTrack.setAttribute("aria-hidden", "true");
-  const toggle = node("label", "toggle sync-toggle", check, switchTrack, l.syncSamples);
   if (!state.syncSamples) return node("div", "folder-control", toggle);
 
   const folder = node("span", "folder-name muted", state.project.samples || l.samplesHint);
@@ -169,9 +182,10 @@ function samplesControls() {
   );
 }
 
-function renderSetup(mode, graph, plan) {
+function renderSetup(mode, graph, plan, settings = state) {
   const l = state.labels;
-  const preset = state.renderPresets.find((item) => item.name === state.renderPreset);
+  const batch = settings === state.batch;
+  const preset = state.renderPresets.find((item) => item.name === settings.renderPreset);
   const choose = node("select", "render-preset", new Option(l.defaultPreset, ""));
   choose.dataset.focus = "render-preset";
   choose.disabled = state.busy;
@@ -182,11 +196,11 @@ function renderSetup(mode, graph, plan) {
   }
   choose.value = preset?.name || "";
   choose.addEventListener("change", () => {
-    state.renderPreset = choose.value;
-    state.update = undefined;
+    settings.renderPreset = choose.value;
+    if (!batch) state.update = undefined;
     if (graph) remapRegions(graph);
     else {
-      state.transfer = undefined;
+      if (!batch) state.transfer = undefined;
       render();
     }
   });
@@ -194,18 +208,27 @@ function renderSetup(mode, graph, plan) {
     const refreshed = await run("render.presets", {}, "", (result) => {
       state.renderPresets = result.renderPresets;
       state.presetError = undefined;
-      if (!state.renderPresets.some((entry) => entry.name === state.renderPreset && entry.valid)) state.renderPreset = "";
+      const valid = (name) => state.renderPresets.some((entry) => entry.name === name && entry.valid);
+      if (state.renderPreset && !valid(state.renderPreset)) {
+        state.renderPreset = "";
+        if (state.transfer !== graph) state.transfer = undefined;
+      }
+      if (state.batch.renderPreset && !valid(state.batch.renderPreset)) {
+        state.batch.renderPreset = "";
+        if (state.batch.graph && state.batch.graph !== graph) state.batch.graph.plan = undefined;
+      }
       state.update = undefined;
-      if (!graph) state.transfer = undefined;
+      if (!graph && !batch) state.transfer = undefined;
     });
-    if (refreshed && state.transfer === graph && graph) remapRegions(graph);
+    if (refreshed && graph && (batch ? state.batch.graph : state.transfer) === graph) remapRegions(graph);
   });
   const section = node("details", "render-setup");
   section.open = state.renderExpanded === true;
   section.addEventListener("toggle", () => { if (section.isConnected) state.renderExpanded = section.open; });
   const field = (label, value) => node("div", "render-field", node("dt", "", label), node("dd", "", value));
   const scope = graph || mode === "regions";
-  const source = graph ? (graph.regions.some((region) => region.matrix) ? l.regionMatrix : l.mainMix)
+  const source = batch ? l.batchRenderSource
+    : graph ? (graph.regions.some((region) => region.matrix) ? l.regionMatrix : l.mainMix)
     : mode === "regions" && plan ? (plan.matrix ? l.regionMatrix : l.mainMix)
       : mode === "items" ? l.items : l.projectRender;
   const channelCount = preset?.channels;
@@ -227,7 +250,9 @@ function renderSetup(mode, graph, plan) {
         field(l.renderSource, source),
         field(l.renderBounds, scope ? (graph ? l.connectedRegions + " · " + new Set(graph.links.values()).size : l.selectedRegions)
           : mode === "items" ? l.items : l.projectRender),
-        field(l.renderOutput, state.syncSamples ? "Wwise Originals + Samples" : "Wwise Originals"),
+        field(l.renderOutput, settings.syncSamples
+          ? "Wwise Originals + " + (batch && settings.sampleMode === "folder" ? l.batchSharedFolder : "Samples")
+          : "Wwise Originals"),
         field(l.renderFormat, "WAV · " + (preset?.bits || 24) + " bit"),
         field(l.renderSampleRate, preset ? preset.rate ? preset.rate + " Hz" : l.projectRate : defaultFormat),
         field(l.renderChannels, channelText),
@@ -357,11 +382,12 @@ function updateActions() {
 
 function remapRegions(graph, focus) {
   graph.plan = undefined;
-  run("transfer.map", {
+  const settings = graph.batch ? state.batch : state;
+  run(graph.batch ? "batch.map" : "transfer.map", {
     draft: graph.draft, links: Object.fromEntries(graph.links),
-    syncSamples: state.syncSamples, renderPreset: state.renderPreset,
+    syncSamples: settings.syncSamples, renderPreset: settings.renderPreset, sampleMode: settings.sampleMode,
   }, "", (result) => {
-    if (state.transfer === graph) graph.plan = result.plan;
+    if ((graph.batch ? state.batch.graph : state.transfer) === graph) graph.plan = result.plan;
   }, focus);
 }
 
@@ -439,11 +465,12 @@ function regionGraph(graph) {
       updateSelection();
     }, region.renderable);
     control.className = "pair-node region-node";
-    control.title = [name, region.renderLabel, region.renderError, naming].filter(Boolean).join("\n");
+    control.title = [name, region.projectPath || region.project, region.renderLabel, region.renderError, naming].filter(Boolean).join("\n");
     control.dataset.linked = String(linked.length > 0);
     const track = region.renderError || region.renderLabel;
     control.append(node("span", "pair-title", name),
-      node("span", "pair-detail", node("span", "region-number", "R" + region.number), track && " · " + track),
+      node("span", "pair-detail", region.project && region.project + " · ",
+        node("span", "region-number", "R" + region.number), track && " · " + track),
       naming && node("span", "pair-detail route-name", naming));
     if (region.renderError) control.classList.add("render-unavailable");
     regionNodes.set(region.id, { control, port: socket(control) });
@@ -472,7 +499,8 @@ function regionGraph(graph) {
     const shared = target.references > 1 ? l.shared : "";
     control.append(node("span", "pair-title", target.name), node("span", "pair-detail", directory + shared));
     if (row?.sample) control.append(node("span", "pair-detail sample-operation",
-      "Samples · " + (row.replace ? l.replace : l.add)));
+      graph.batch ? (row.replace ? l.replace : l.add) + " · " + row.sample
+        : "Samples · " + (row.replace ? l.replace : l.add)));
     wavNodes.set(target.id, { control, port: socket(control) });
     const card = node("div", "wav-card", control);
     if (linked) {
@@ -605,6 +633,22 @@ function regionGraph(graph) {
   return node("div", "route-board", headings, viewport);
 }
 
+function routePreview(graph, publish, previewButton) {
+  const l = state.labels;
+  const mapping = format(l.pairCount, new Set(graph.links.values()).size, graph.links.size);
+  const clear = button("clear-links", l.clearLinks, () => {
+    graph.links.clear();
+    graph.activeRegion = graph.selectedTarget = undefined;
+    remapRegions(graph, previewButton);
+  }, graph.links.size > 0);
+  return node("section", "route-panel",
+    node("div", "route-toolbar", node("div", "route-instructions",
+      node("strong", "mapping-count", mapping), node("span", "route-hint", l.pairHint)), clear),
+    regionGraph(graph),
+    node("div", "transfer-bar", graph.plan?.project && node("span", "transfer-project muted", graph.plan.project), publish),
+  );
+}
+
 function transferActions() {
   const l = state.labels;
   const graph = state.transfer?.kind === "regions" ? state.transfer : undefined;
@@ -637,20 +681,7 @@ function transferActions() {
         state.update = state.transfer = undefined;
       });
     }, isReady && Boolean(plan), true);
-  if (graph) {
-    const mapping = format(l.pairCount, new Set(graph.links.values()).size, count);
-    const clear = button("clear-links", l.clearLinks, () => {
-      graph.links.clear();
-      graph.activeRegion = graph.selectedTarget = undefined;
-      remapRegions(graph, "preview-transfer");
-    }, count > 0);
-    return [commands, settings, node("section", "route-panel",
-      node("div", "route-toolbar", node("div", "route-instructions",
-        node("strong", "mapping-count", mapping), node("span", "route-hint", l.pairHint)), clear),
-      regionGraph(graph),
-      node("div", "transfer-bar", plan?.project && node("span", "transfer-project muted", plan.project), publish),
-    )];
-  }
+  if (graph) return [commands, settings, routePreview(graph, publish, "preview-transfer")];
   if (!plan) return [commands, settings,
     node("div", "empty-preview", node("p", "hint", state.project.waapi ? l.transferHint : l.needWaapi))];
   const destination = node("div", "destination", node("strong", "", "Wwise"), plan.target,
@@ -658,9 +689,180 @@ function transferActions() {
   return [commands, settings, destination, previewTable(plan, "transfer"), node("div", "transfer-bar", publish)];
 }
 
+function setBatchInventory(inventory) {
+  const batch = state.batch;
+  batch.inventory = inventory;
+  const available = new Set(inventory.groups.flatMap((group) =>
+    group.regions.filter((region) => region.renderable).map((region) => region.id)));
+  batch.checked = new Set([...batch.checked].filter((id) => available.has(id)));
+}
+
+function readBatch() {
+  state.batch.graph = undefined;
+  run("batch.read", {}, state.labels.batchReading, setBatchInventory);
+}
+
+function batchSamplesControls() {
+  const batch = state.batch;
+  const l = state.labels;
+  const refresh = () => {
+    if (batch.graph) remapRegions(batch.graph);
+    else render();
+  };
+  const toggle = toggleSwitch("batch-sync", l.batchSync, batch.syncSamples, (checked) => {
+    batch.syncSamples = checked;
+    refresh();
+  });
+  if (!batch.syncSamples) return node("div", "folder-control", toggle);
+  const mode = segments("batch-samples", [["project", l.batchProjectSamples], ["folder", l.batchSharedFolder]],
+    batch.sampleMode, (value) => { batch.sampleMode = value; refresh(); });
+  if (batch.sampleMode === "project") return node("div", "folder-control", toggle, mode);
+
+  const folder = node("span", "folder-name muted", state.project.batchFolder || l.batchFolderHint);
+  folder.title = folder.textContent;
+  const choose = button("batch-folder", l.batchChooseFolder, async () => {
+    let changed;
+    await run("batch.samples.choose", {}, l.choosing, (result) => { changed = result.changed; });
+    if (changed && batch.graph) remapRegions(batch.graph, "batch-folder");
+  });
+  return node("div", "folder-control", toggle, mode, folder, choose);
+}
+
+function timecode(seconds) {
+  const millis = Math.round(Math.abs(seconds) * 1000);
+  const minutes = Math.floor(millis / 60000);
+  const whole = String(Math.floor(millis / 1000) % 60).padStart(2, "0");
+  const fraction = String(millis % 1000).padStart(3, "0");
+  return (seconds < 0 ? "−" : "") + minutes + ":" + whole + "." + fraction;
+}
+
+function batchRegionPicker() {
+  const { inventory, checked, collapsed } = state.batch;
+  const l = state.labels;
+  if (!inventory) return node("p", "hint", l.batchHint);
+  if (!inventory.groups.some((group) => group.regions.length)) return node("p", "hint", l.batchEmpty);
+
+  const filter = node("input", "batch-filter");
+  filter.type = "search";
+  filter.value = state.batch.query;
+  filter.placeholder = l.batchFilter;
+  filter.setAttribute("aria-label", l.batchFilter);
+  filter.dataset.focus = "batch-filter";
+  filter.disabled = state.busy;
+  filter.addEventListener("input", () => { state.batch.query = filter.value; render(); });
+  const query = state.batch.query.trim().toLocaleLowerCase();
+  const matches = (text) => (text || "").toLocaleLowerCase().includes(query);
+  const groups = [];
+  let selectedProjects = 0;
+
+  for (const group of inventory.groups) {
+    const selected = group.regions.filter((region) => checked.has(region.id)).length;
+    if (selected) selectedProjects++;
+    const rows = !query || matches(group.name) || matches(group.path)
+      ? group.regions : group.regions.filter((region) => matches(region.name));
+    if (query && !rows.length) continue;
+    const card = node("details", "batch-group");
+    card.open = !collapsed.has(group.id) || Boolean(query);
+    card.addEventListener("toggle", () => {
+      if (!card.isConnected || query) return;
+      if (card.open) collapsed.delete(group.id);
+      else collapsed.add(group.id);
+    });
+    const title = node("strong", "batch-project-name", group.name);
+    title.title = group.path || group.name;
+    card.append(node("summary", "batch-group-head", title, node("span", "batch-project-count", selected + " / " + group.regions.length)));
+    if (!rows.length) {
+      groups.push(card);
+      continue;
+    }
+    const ready = rows.filter((region) => region.renderable);
+    const choose = (value) => {
+      for (const region of ready) {
+        if (value) checked.add(region.id);
+        else checked.delete(region.id);
+      }
+      render();
+    };
+    const folder = node("span", "folder-name muted", group.samples);
+    if (group.samples) folder.title = group.samples;
+    card.append(node("div", "batch-group-tools",
+      state.batch.syncSamples && state.batch.sampleMode === "project" && group.samples && folder,
+      button("batch-select-" + group.id, l.batchSelectVisible, () => choose(true),
+        ready.some((region) => !checked.has(region.id))),
+      button("batch-clear-" + group.id, l.batchClearVisible, () => choose(false),
+        ready.some((region) => checked.has(region.id))),
+    ));
+
+    for (const region of rows) {
+      const check = node("input");
+      check.type = "checkbox";
+      check.dataset.focus = "batch-region-" + region.id;
+      check.checked = checked.has(region.id);
+      check.disabled = state.busy || !region.renderable;
+      check.addEventListener("change", () => {
+        if (check.checked) checked.add(region.id);
+        else checked.delete(region.id);
+        render();
+      });
+      const name = region.name || l.unnamedRegion;
+      const track = region.renderError || region.renderLabel;
+      const range = timecode(region.first) + " – " + timecode(region.first + region.length);
+      const label = node("label", "batch-region" + (region.renderError ? " render-unavailable" : ""),
+        check,
+        node("span", "batch-region-body", node("strong", "pair-title", name),
+          node("span", "pair-detail", node("span", "region-number", "R" + region.number), track && " · " + track)),
+        node("span", "batch-time", range));
+      label.title = [name, group.path, track, range].filter(Boolean).join("\n");
+      card.append(label);
+    }
+    groups.push(card);
+  }
+
+  return node("section", "batch-picker",
+    node("div", "batch-picker-tools", filter, node("span", "muted", format(l.batchCount, checked.size, selectedProjects))),
+    node("div", "batch-projects", ...groups, !groups.length && node("p", "hint", l.batchNoResults)),
+  );
+}
+
+function batchActions() {
+  const l = state.labels;
+  const batch = state.batch;
+  const graph = batch.graph;
+  const commands = node("div", "toolbar command-bar",
+    graph ? button("batch-edit", l.batchChooseRegions, () => { batch.graph = undefined; render("batch-preview"); })
+      : button("batch-refresh", l.batchRefresh, readBatch),
+    button("batch-preview", l.previewTransfer, () => {
+      batch.graph = undefined;
+      run("batch.preview", {
+        scan: batch.inventory.id, ids: [...batch.checked], syncSamples: batch.syncSamples,
+        sampleMode: batch.sampleMode, renderPreset: batch.renderPreset,
+      }, l.previewing, (result) => {
+        result.links = new Map(Object.entries(result.links));
+        batch.graph = result;
+      });
+    }, state.project.waapi && Boolean(batch.inventory) && batch.checked.size > 0, !graph),
+  );
+  const settings = node("div", "control-rack", batchSamplesControls(), renderSetup("regions", graph, undefined, batch));
+  if (!graph) return [commands, settings,
+    batch.inventory && node("p", "hint", state.project.waapi ? l.batchHint : l.needWaapi), batchRegionPicker()];
+
+  const plan = graph.plan;
+  const publish = button("batch-publish", format(l.replaceCount, graph.links.size), () => {
+    graph.plan = undefined;
+    run("batch.publish", { preview: plan.id }, l.transferring, (result) => {
+      batch.graph = state.transfer = state.update = undefined;
+      batch.checked.clear();
+      setBatchInventory(result.inventory);
+    });
+  }, state.project.waapi && Boolean(plan), true);
+  return [commands, settings, routePreview(graph, publish, "batch-preview")];
+}
+
 function render(active = document.activeElement?.dataset?.focus) {
   const l = state.labels;
-  const scrollable = ".table-wrapper, .graph-wrapper";
+  const filter = document.activeElement?.dataset?.focus === "batch-filter" ? document.activeElement : undefined;
+  const cursor = filter && [filter.selectionStart, filter.selectionEnd];
+  const scrollable = ".table-wrapper, .graph-wrapper, .batch-projects";
   const scroll = app.querySelector(scrollable)?.scrollTop || 0;
   drawConnections = undefined;
   const port = node("input");
@@ -684,14 +886,18 @@ function render(active = document.activeElement?.dataset?.focus) {
   );
   const tabs = node("nav", "tabs");
   tabs.setAttribute("role", "tablist");
-  for (const [value, title] of [["pull", l.pullTab], ["update", l.updateTab], ["transfer", l.transferTab]]) {
-    const tab = button("tab-" + value, title, () => { state.tab = value; render(); });
+  for (const [value, title] of [["pull", l.pullTab], ["update", l.updateTab], ["transfer", l.transferTab], ["batch", l.batchTab]]) {
+    const tab = button("tab-" + value, title, () => {
+      state.tab = value;
+      if (value === "batch" && !state.batch.inventory) readBatch();
+      else render();
+    });
     tab.className = "tab";
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(state.tab === value));
     tabs.append(tab);
   }
-  const panels = { pull: pullActions, update: updateActions, transfer: transferActions };
+  const panels = { pull: pullActions, update: updateActions, transfer: transferActions, batch: batchActions };
   const panel = node("section", "panel", ...panels[state.tab]());
   panel.setAttribute("role", "tabpanel");
   const message = node("footer", "status" + (state.error ? " error" : state.busy ? " busy" : ""), state.status);
@@ -699,7 +905,9 @@ function render(active = document.activeElement?.dataset?.focus) {
   app.replaceChildren(headline, tabs, panel, message);
   const body = app.querySelector(scrollable);
   if (body) body.scrollTop = scroll;
-  if (active) app.querySelector('[data-focus="' + CSS.escape(active) + '"]')?.focus({ preventScroll: true });
+  const focus = active && app.querySelector('[data-focus="' + CSS.escape(active) + '"]');
+  focus?.focus({ preventScroll: true });
+  if (active === "batch-filter" && cursor) focus?.setSelectionRange(...cursor);
   drawConnections?.();
 }
 

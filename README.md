@@ -10,7 +10,7 @@
 
 Edit Wwise audio in REAPER, then replace the selected Originals with renders from the matching regions. Review the routing, choose a REAPER render preset, and optionally sync the same WAVs to the REAPER project's `Samples` folder.
 
-[0.2.0 Beta 4 release notes](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta4) · [Windows x64 ZIP](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta4/PsyReaWwise-WebView-0.2.0-beta4-win64.zip) · [PsyReaSFX (PRS)](https://github.com/Psysia/PsyReaSFX)
+[0.2.0 Beta 5 release notes](https://github.com/Psysia/PsyReaSFX/releases/tag/psyreawwise-v0.2.0-beta5) · [Windows x64 ZIP](https://github.com/Psysia/PsyReaSFX/releases/download/psyreawwise-v0.2.0-beta5/PsyReaWwise-WebView-0.2.0-beta5-win64.zip) · [PsyReaSFX (PRS)](https://github.com/Psysia/PsyReaSFX)
 
 ## Install
 
@@ -40,6 +40,15 @@ Use the title bar to minimize the floating WebView. With js_ReaScriptAPI loaded,
 
 **Sync to Samples** is enabled by default. It writes the same WAV next to the current `.rpp` in `Samples`, or to an export folder you choose. The preview shows whether each Samples file will be added or replaced.
 
+## Replace WAVs from multiple project tabs
+
+1. Open **Multi-project replace**. The list shows all open REAPER project tabs. Filter by project or region name and check the regions to render.
+2. Select the target WAVs in Wwise and click **Preview transfer**. Matching names connect automatically when the pair is unique. Drag cables for the remaining routes and check the export path on each destination.
+3. Choose **Project Samples** to use `Samples` beside each region's `.rpp` or that project's configured export folder. Choose **Shared folder** to put all render copies in a folder you select. Turn off **Export render copies** for Wwise-only replacement.
+4. Click **Render and replace**. Each region uses its project's routing. PRW stages the renders before replacing the Wwise WAVs and restores the original active project tab.
+
+Use **Refresh projects** after opening or closing tabs or editing a region's bounds or matrix. The preview flags duplicate names that would write to the same export path. For an unsaved project, use a chosen export folder or save the project to use its default Samples path.
+
 ### Presets and output
 
 Choose a preset with one WAV output for Wwise replacement. A secondary format is rendered to staging. With a preset, each connected region is rendered once. PRW defaults use the target WAV's sample rate and channel count, so destinations with the same format share one render per region. If SWS is loaded, PRW can also apply preset render speed, resampling mode, and the internal project-rate option. PRW restores the render settings and region selection after the batch.
@@ -64,4 +73,4 @@ PsyReaWwise uses the PRS dark palette and the language selected in PRS. The Wind
 
 The package ships ReaWebAPI 0.3.9.30-prs.3 under LGPL-3.0-or-later and includes the corresponding source and license notices. [Runtime lock](runtime/reawebapi/runtime-lock.json) · [ReaWebAPI](https://github.com/Psysia/ReaWebAPI)
 
-The bilingual routing panel passed headless Chromium tests. An isolated REAPER 7.86 and WwiseConsole test verified one-to-many replacement, matrix track isolation, preset formats, peak normalization, and Samples copies. Separate native tests verified restoring a minimized floating panel. Native docking acceptance is pending.
+The bilingual routing panel passed headless Chromium tests. Isolated REAPER 7.86 and WwiseConsole tests verified one-to-many replacement, matrix track isolation across project tabs, preset formats, peak normalization, and exports to both folder modes. Separate native tests verified restoring a minimized floating panel. Native docking acceptance is pending.
